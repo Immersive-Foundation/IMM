@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -22,14 +23,28 @@ namespace ImmPlayerApp
 
     internal sealed class MainForm : Form
     {
+        private const int VkSpace = 0x20;
+        private const int VkReturn = 0x0D;
+        private const uint WmChar = 0x0102;
+        private const int WhKeyboardLl = 13;
+        private const int WmKeyDown = 0x0100;
+        private const int WmSysKeyDown = 0x0104;
+        private const int WmKeyUp = 0x0101;
+        private const int WmSysKeyUp = 0x0105;
+
         private readonly string _root;
         private readonly string _engineDir;
         private readonly string _viewerExe;
         private readonly string _settingsTemplate;
         private readonly Label _fileLabel;
         private readonly Label _statusLabel;
+        private readonly Button _continueButton;
+        private readonly LowLevelKeyboardProc _keyboardProc;
         private Process _viewer;
         private string _currentImm;
+        private IntPtr _keyboardHook;
+        private bool _continueKeyDown;
+        private DateTime _lastContinueUtc;
 
         public MainForm(string initialImm)
         {
@@ -38,9 +53,10 @@ namespace ImmPlayerApp
 
             Text = "IMM Player";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(520, 220);
-            Size = new Size(640, 260);
+            MinimumSize = new Size(520, 260);
+            Size = new Size(640, 300);
             AllowDrop = true;
+            KeyPreview = true;
             Font = new Font("Segoe UI", 10f);
 
             var menu = new MenuStrip();
@@ -49,9 +65,12 @@ namespace ImmPlayerApp
             fileMenu.DropDownItems.Add(new ToolStripMenuItem("&Close playback", null, OnClosePlayback));
             fileMenu.DropDownItems.Add(new ToolStripSeparator());
             fileMenu.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (s, e) => Close(), Keys.Alt | Keys.F4));
+            var playbackMenu = new ToolStripMenuItem("&Playback");
+            playbackMenu.DropDownItems.Add(new ToolStripMenuItem("&Continue", null, OnContinue));
             var helpMenu = new ToolStripMenuItem("&Help");
             helpMenu.DropDownItems.Add(new ToolStripMenuItem("&Controls", null, OnHelp));
             menu.Items.Add(fileMenu);
+            menu.Items.Add(playbackMenu);
             menu.Items.Add(helpMenu);
             MainMenuStrip = menu;
             Controls.Add(menu);
@@ -66,6 +85,17 @@ namespace ImmPlayerApp
             };
             openButton.Click += OnOpen;
 
+            _continueButton = new Button
+            {
+                Text = "Continue",
+                Width = 140,
+                Height = 32,
+                Left = 16,
+                Top = 88,
+                Enabled = false
+            };
+            _continueButton.Click += OnContinue;
+
             _fileLabel = new Label
             {
                 AutoSize = false,
@@ -79,13 +109,17 @@ namespace ImmPlayerApp
             {
                 AutoSize = false,
                 Dock = DockStyle.Bottom,
-                Height = 72,
+                Height = 80,
                 Padding = new Padding(16, 8, 16, 16),
-                Text = "File → Open…  or drop a .imm file onto this window."
+                Text = "File → Open…  or drop a .imm file onto this window.\nWhen a piece waits for input, press Space."
             };
             Controls.Add(openButton);
+            Controls.Add(_continueButton);
             Controls.Add(_fileLabel);
             Controls.Add(_statusLabel);
+
+            _keyboardProc = KeyboardHook;
+            _keyboardHook = SetWindowsHookEx(WhKeyboardLl, _keyboardProc, GetModuleHandle(null), 0);
 
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
@@ -152,10 +186,15 @@ namespace ImmPlayerApp
             _statusLabel.Text = "Playback closed.";
         }
 
+        private void OnContinue(object sender, EventArgs e)
+        {
+            SendContinue();
+        }
+
         private void OnHelp(object sender, EventArgs e)
         {
             MessageBox.Show(this,
-                "WASD  move\nQ / E  down / up\nMouse  look\nP  pause\nZ / X  chapter\nC  restart",
+                "Space / Enter / V  continue when the piece is waiting\nWASD  move\nQ / E  down / up\nMouse  look\nP  pause\nZ / X  chapter\nC  restart",
                 "Controls",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -178,6 +217,44 @@ namespace ImmPlayerApp
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             StopViewer();
+            if (_keyboardHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_keyboardHook);
+                _keyboardHook = IntPtr.Zero;
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (ViewerIsRunning() && (keyData == Keys.Space || keyData == Keys.Enter))
+            {
+                SendContinue();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private IntPtr KeyboardHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && ViewerIsRunning())
+            {
+                int vk = Marshal.ReadInt32(lParam);
+                int msg = wParam.ToInt32();
+                bool isContinueKey = vk == VkSpace || vk == VkReturn;
+                if (isContinueKey && (msg == WmKeyUp || msg == WmSysKeyUp))
+                    _continueKeyDown = false;
+
+                // The native viewer ignores Space, so catch it even when that window has focus.
+                if (isContinueKey && (msg == WmKeyDown || msg == WmSysKeyDown) && !_continueKeyDown)
+                {
+                    if (IsViewerForeground() || GetForegroundWindow() == Handle)
+                    {
+                        _continueKeyDown = true;
+                        SendContinue();
+                    }
+                }
+            }
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 
         private void OpenImm(string path)
@@ -218,7 +295,10 @@ namespace ImmPlayerApp
                         BeginInvoke(new Action(() =>
                         {
                             if (_viewer != null && _viewer.HasExited)
+                            {
+                                _continueButton.Enabled = false;
                                 _statusLabel.Text = "Viewer closed.";
+                            }
                         }));
                     }
                     catch
@@ -228,7 +308,9 @@ namespace ImmPlayerApp
 
                 _currentImm = path;
                 _fileLabel.Text = Path.GetFileName(path);
-                _statusLabel.Text = path;
+                _continueButton.Enabled = true;
+                _continueKeyDown = false;
+                _statusLabel.Text = path + "\nIf the piece pauses for input, press Space or Continue.";
             }
             catch (Exception ex)
             {
@@ -245,13 +327,105 @@ namespace ImmPlayerApp
                 "(\"Load\"\\s*:\\s*\\[\\s*\")([^\"]*)(\")",
                 m => m.Groups[1].Value + loadPath.Replace("\\", "\\\\").Replace("\"", "\\\"") + m.Groups[3].Value);
             json = Regex.Replace(json, "(\"EnableVR\"\\s*:\\s*)(true|false)", "${1}false");
+            json = Regex.Replace(json, "(\"RenderingAPI\"\\s*:\\s*\")([^\"]*)(\")", "${1}Vulkan${3}");
             json = Regex.Replace(json, "(\"Width\"\\s*:\\s*)\\d+", "${1}1280");
             json = Regex.Replace(json, "(\"Height\"\\s*:\\s*)\\d+", "${1}720");
             File.WriteAllText(settingsPath, json, new UTF8Encoding(false));
         }
 
+        private void SendContinue()
+        {
+            if (!ViewerIsRunning())
+                return;
+            if ((DateTime.UtcNow - _lastContinueUtc).TotalMilliseconds < 250)
+                return;
+
+            IntPtr hwnd = FindViewerWindow();
+            if (hwnd == IntPtr.Zero)
+                return;
+
+            _lastContinueUtc = DateTime.UtcNow;
+            // The native viewer continues a stop marker when it receives the character 'v'.
+            PostMessage(hwnd, WmChar, (IntPtr)'v', IntPtr.Zero);
+            _statusLabel.Text = "Continue sent. If the piece was waiting, playback should resume.";
+        }
+
+        private bool ViewerIsRunning()
+        {
+            try
+            {
+                return _viewer != null && !_viewer.HasExited;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsViewerForeground()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || !ViewerIsRunning())
+                return false;
+
+            uint pid;
+            GetWindowThreadProcessId(fg, out pid);
+            try
+            {
+                if (pid != (uint)_viewer.Id)
+                    return false;
+            }
+            catch
+            {
+                return false;
+            }
+
+            var cls = new StringBuilder(256);
+            GetClassName(fg, cls, cls.Capacity);
+            return cls.ToString() == "piWindow_class";
+        }
+
+        private IntPtr FindViewerWindow()
+        {
+            if (!ViewerIsRunning())
+                return IntPtr.Zero;
+
+            IntPtr found = IntPtr.Zero;
+            uint targetPid = (uint)_viewer.Id;
+            EnumWindows((h, l) =>
+            {
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid != targetPid || !IsWindowVisible(h))
+                    return true;
+
+                var cls = new StringBuilder(256);
+                GetClassName(h, cls, cls.Capacity);
+                if (cls.ToString() == "piWindow_class")
+                {
+                    found = h;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (found != IntPtr.Zero)
+                return found;
+
+            try
+            {
+                _viewer.Refresh();
+                return _viewer.MainWindowHandle;
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
+        }
+
         private void StopViewer()
         {
+            _continueButton.Enabled = false;
             if (_viewer == null)
                 return;
             try
@@ -272,5 +446,39 @@ namespace ImmPlayerApp
                 _viewer = null;
             }
         }
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
     }
 }

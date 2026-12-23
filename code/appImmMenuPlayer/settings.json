@@ -1,7 +1,7 @@
 {
   "Rendering": {
     "EnableVR": false,
-    "RenderingAPI": "OpenGL",
+    "RenderingAPI": "Vulkan",
     "RenderingTechnique": "Static",
     "PixelDensity": 1.0,
     "Supersampling": 1

@@ -5,6 +5,7 @@
 - **File → Open…** (`Ctrl+O`)
 - **File → Close playback**
 - **File → Exit**
+- **Playback → Continue**, also **Space** or **Enter**, when a piece waits at a stop marker
 - drag and drop of a `.imm` file
 - optional command line: `ImmPlayer.exe path\to\file.imm`
 
