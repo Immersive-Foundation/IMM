@@ -37,6 +37,7 @@ The IMM project contains a set of libraries, binaries and extra files. You&#39;l
 |libImmPlayer/ | library| Reference player capable of plating IMM files (GL and DX renderers) |
 |libCore/ | library| OS services, containers, Rendering, Sound, etc |
 |appImmViewer/ | binary | An native IMM player for Windows, base on libImmPlayer |
+|appImmMenuPlayer/ | binary | Windows shell with a File Open menu that launches appImmViewer |
 |appImmUnity/ | binary | A Unity IMM player plugin, based on libImmPlayer |
 |appDX11ShaderCompiler/ |binary | A command line utility to compile DX11 shader, needed by libImmPlayer |
 |ImmUnitySampleProject/ | project | A Unity project showing how to use appImmUnity
@@ -56,6 +57,10 @@ This is the dependency hierarchy for IMM import and export pipelines. Note, we d
 # Building the Libraries
 
 The ImmViewer works both on Mono and in VR (either with Oculus RIFT or Oculus Quest + Link) or for monoscopic rendering.
+
+## Windows menu player
+
+`appImmViewer` has no file menu. `code/appImmMenuPlayer` is a small Windows shell with **File → Open…** that launches the existing viewer. See `code/appImmMenuPlayer/README.md`.
 
 ## On Android (for Quest)
 

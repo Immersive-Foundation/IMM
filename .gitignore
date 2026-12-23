@@ -16,4 +16,8 @@ code/appImmUnity/exe/
 code/appImmViewer/bin
 code/appImmViewer/exe/appImmViewer_Debug.*
 code/appImmViewer/exe/appImmViewer_Release.*
+code/appImmMenuPlayer/ImmPlayer.exe
+code/appImmMenuPlayer/engine/
+code/appImmMenuPlayer/settings-play.json
+code/appImmViewer/exe/settings-play.json
 code/projects/windows/.vs
