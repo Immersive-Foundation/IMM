@@ -166,7 +166,13 @@ void Viewer::iHandleDocumentInputs(piWindowEvents *evt,
     if (evt->keyb.key['z']) { mLog->Printf(LT_DEBUG, L"SKIP BACK!"); mPlayer.SkipBack(mDocuments[0]); evt->keyb.key['z'] = 0; }
     if (evt->keyb.key['x']) { mLog->Printf(LT_DEBUG, L"SKIP FORWARD!"); mPlayer.SkipForward(mDocuments[0]); evt->keyb.key['x'] = 0; }
     if (evt->keyb.key['c']) { mLog->Printf(LT_DEBUG, L"RESTART!"); mPlayer.Restart(mDocuments[0]); evt->keyb.key['c'] = 0; }
-    if (evt->keyb.key['v']) { mLog->Printf(LT_DEBUG, L"CONTINUE!"); mPlayer.Continue(mDocuments[0]); evt->keyb.key['v'] = 0; }
+    if (evt->keyb.key['v'] || evt->keyb.key[' '] || evt->keyb.key[KEY_ENTER]) {
+        mLog->Printf(LT_DEBUG, L"CONTINUE!");
+        mPlayer.Continue(mDocuments[0]);
+        evt->keyb.key['v'] = 0;
+        evt->keyb.key[' '] = 0;
+        evt->keyb.key[KEY_ENTER] = 0;
+    }
     if (evt->keyb.key['p'])
     {
         if (state.mPlaybackState == Player::PlaybackState::Paused || state.mPlaybackState == Player::PlaybackState::PausedAndHidden)
